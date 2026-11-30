@@ -1,3 +1,48 @@
+const TWENDE_EVENTS_CACHE_KEY = 'twende_live_events_cache_v1';
+let twendeInFlightEventsPromise = null;
+
+function optimizePosterAssetUrl(url) {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  if (value.includes('res.cloudinary.com') && value.includes('/upload/') && !value.includes('/upload/f_auto')) {
+    return value.replace('/upload/', '/upload/f_auto,q_auto,w_900/');
+  }
+  return value;
+}
+
+async function fetchLiveEventsCached(forceFresh = false) {
+  if (!forceFresh && twendeInFlightEventsPromise) {
+    return twendeInFlightEventsPromise;
+  }
+  const networkPromise = fetch(API_BASE_URL + '/api/events')
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Events request failed (${response.status})`);
+      const events = await response.json();
+      if (!Array.isArray(events)) throw new Error('The events endpoint did not return a list.');
+      try {
+        localStorage.setItem(TWENDE_EVENTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), events }));
+      } catch (_) {}
+      return events;
+    })
+    .finally(() => {
+      twendeInFlightEventsPromise = null;
+    });
+
+  if (!forceFresh) {
+    twendeInFlightEventsPromise = networkPromise;
+    try {
+      const raw = localStorage.getItem(TWENDE_EVENTS_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.events) && parsed.events.length && Date.now() - Number(parsed.ts || 0) < 10 * 60 * 1000) {
+          return parsed.events;
+        }
+      }
+    } catch (_) {}
+  }
+  return networkPromise;
+}
+
 function normalizeKenyanPhoneNumber(value) {
   const digits = String(value || '').trim().replace(/\D/g, '');
   let normalized = '';
@@ -737,7 +782,7 @@ async function loadEvents() {
     const venue = escapeHtml(event.venue || event.city || 'Kisii County');
     const when = formatStartTime(event.start_time);
     const poster = safeImageUrl(event.poster_url);
-    const imageMarkup = poster ? `<img src="${escapeHtml(poster)}" alt="${title}" loading="lazy" onerror="this.remove()">` : '';
+    const imageMarkup = poster ? `<img src="${escapeHtml(poster)}" alt="${title}" loading="eager" decoding="async" onerror="this.remove()">` : '';
     const eventId = event.event_id ?? event.id;
     const detailHref = eventId == null ? 'event-details.html' : `event-details.html?id=${encodeURIComponent(String(eventId))}`;
     const priceSource = event.starting_price ?? event.price ?? event.ticket_price ?? event.min_price;
@@ -775,9 +820,7 @@ async function loadEvents() {
   };
 
   try {
-    const response = await fetch(API_BASE_URL + '/api/events');
-    if (!response.ok) throw new Error(`Events request failed (${response.status})`);
-    const events = await response.json();
+    const events = await fetchLiveEventsCached();
     if (!Array.isArray(events)) throw new Error('The events endpoint did not return a list.');
     const approvedCount = document.querySelector('#discover-approved-count');
     if (approvedCount) approvedCount.innerHTML = `${events.length} event${events.length === 1 ? '' : 's'}<br>ready to book.`;
@@ -897,9 +940,7 @@ if (document.querySelector('#trending-track')) loadEvents();
   const loadTrendingEvents = async () => {
     container.setAttribute('aria-busy', 'true');
     try {
-      const response = await fetch(API_BASE_URL + '/api/events');
-      if (!response.ok) throw new Error(`Events request failed (${response.status})`);
-      const events = await response.json();
+      const events = await fetchLiveEventsCached();
       if (!Array.isArray(events)) throw new Error('The events endpoint did not return an array.');
 
       const now = Date.now();
@@ -989,11 +1030,7 @@ function updateHeroCard(animate = true) {
   const card = document.querySelector('#hero-rotating-card');
   if (!card) return;
   card.innerHTML = '';
-  fetch(API_BASE_URL + '/api/events')
-    .then((response) => {
-      if (!response.ok) throw new Error(`Events request failed (${response.status})`);
-      return response.json();
-    })
+  fetchLiveEventsCached()
     .then((events) => {
       if (!Array.isArray(events)) throw new Error('The events endpoint did not return an array.');
       heroEvents = events;
@@ -1081,11 +1118,7 @@ if (freshEventsContainer) {
     renderFreshEvents(matchingEvents);
   }));
 
-  fetch(API_BASE_URL + '/api/events')
-    .then((response) => {
-      if (!response.ok) throw new Error(`Events request failed (${response.status})`);
-      return response.json();
-    })
+  fetchLiveEventsCached()
     .then((events) => {
       if (!Array.isArray(events)) throw new Error('The events endpoint did not return an array.');
       allFreshEvents = events;

@@ -25,7 +25,11 @@ const corsOrigins = process.env.CORS_ORIGINS
 app.use(cors({ origin: corsOrigins }));
 
 // Allow the frontend to access uploaded images, including cross-origin canvas reads.
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
+    maxAge: '30d',
+    immutable: true,
+    etag: true
+}));
 
 // Keep poster uploads in memory so new files can be streamed to Cloudinary.
 const upload = multer({
@@ -1893,6 +1897,7 @@ app.get('/api/admin/events/pending', async (req, res) => {
              WHERE e.approval_status = 'pending' 
              ORDER BY e.start_time ASC`
         );
+        res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
         res.status(200).json(events);
     } catch (error) {
         console.error('Error fetching pending events:', error);
