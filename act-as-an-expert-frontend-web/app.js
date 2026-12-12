@@ -2968,24 +2968,94 @@ async function resetUserPassword(button) {
   const countryCodeInput = registerForm.querySelector('#register-country-code');
   const statusMessage = registerForm.querySelector('#register-status');
   const submitButton = registerForm.querySelector('button[type="submit"]');
+  const passwordInput = registerForm.querySelector('#register-password');
+  const confirmPasswordInput = registerForm.querySelector('#register-confirm-password');
+  const confirmHint = registerForm.querySelector('#confirm-password-hint');
+
+  const evaluatePasswordRules = (pwd) => ({
+    length: pwd.length > 8,
+    letter: /[A-Za-z]/.test(pwd),
+    digit: /\d/.test(pwd),
+    symbol: /[^A-Za-z0-9\s]/.test(pwd)
+  });
+
+  const updatePasswordChecklist = () => {
+    const pwd = passwordInput?.value || '';
+    const rules = evaluatePasswordRules(pwd);
+    Object.entries(rules).forEach(([key, passed]) => {
+      const item = registerForm.querySelector(`#password-rules-list [data-rule="${key}"]`);
+      if (!item) return;
+      const baseText = item.textContent.replace(/^[○✓]\s*/, '');
+      item.textContent = `${passed ? '✓' : '○'} ${baseText}`;
+      item.style.color = passed ? '#15803d' : '#6b7280';
+      item.style.fontWeight = passed ? '600' : '400';
+    });
+
+    if (confirmHint && confirmPasswordInput) {
+      const confirmVal = confirmPasswordInput.value;
+      if (!confirmVal) {
+        confirmHint.textContent = 'Re-enter the exact same password';
+        confirmHint.style.color = '#6b7280';
+      } else if (pwd === confirmVal) {
+        confirmHint.textContent = '✓ Passwords match';
+        confirmHint.style.color = '#15803d';
+      } else {
+        confirmHint.textContent = '✕ Passwords do not match';
+        confirmHint.style.color = '#dc2626';
+      }
+    }
+  };
+
+  passwordInput?.addEventListener('input', updatePasswordChecklist);
+  confirmPasswordInput?.addEventListener('input', updatePasswordChecklist);
+
+  registerForm.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = registerForm.querySelector(btn.getAttribute('data-toggle-password'));
+      if (!target) return;
+      const reveal = target.type === 'password';
+      target.type = reveal ? 'text' : 'password';
+      btn.textContent = reveal ? 'Hide' : 'Show';
+      btn.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+    });
+  });
 
   registerForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     statusMessage.textContent = '';
     statusMessage.classList.remove('is-error', 'is-success');
     const localNumber = phoneInput.value.replace(/\D/g, '').replace(/^0+/, '');
-    const payload = {
-      full_name: registerForm.querySelector('[name="full_name"]').value.trim(),
-      email: registerForm.querySelector('[name="email"]').value.trim(),
-      phone_number: `${countryCodeInput?.value || '+254'}${localNumber}`,
-      password: registerForm.querySelector('[name="password"]').value
-    };
+    const fullName = registerForm.querySelector('[name="full_name"]').value.trim();
+    const email = registerForm.querySelector('[name="email"]').value.trim();
+    const password = passwordInput ? passwordInput.value : '';
+    const confirmPassword = confirmPasswordInput ? confirmPasswordInput.value : password;
 
-    if (!localNumber) {
-      statusMessage.textContent = 'Enter a valid phone number.';
+    if (!fullName || !email || !localNumber || !password || !confirmPassword) {
+      statusMessage.textContent = 'Please fill in all required fields before submitting.';
       statusMessage.classList.add('is-error');
       return;
     }
+
+    const rules = evaluatePasswordRules(password);
+    if (!rules.length || !rules.letter || !rules.digit || !rules.symbol) {
+      statusMessage.textContent = 'Password must be more than 8 characters and include letters, numbers, and at least one symbol.';
+      statusMessage.classList.add('is-error');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      statusMessage.textContent = 'Passwords do not match. Please re-enter carefully.';
+      statusMessage.classList.add('is-error');
+      return;
+    }
+
+    const payload = {
+      full_name: fullName,
+      email,
+      phone_number: `${countryCodeInput?.value || '+254'}${localNumber}`,
+      password,
+      confirm_password: confirmPassword
+    };
 
     submitButton.disabled = true;
     submitButton.setAttribute('aria-busy', 'true');

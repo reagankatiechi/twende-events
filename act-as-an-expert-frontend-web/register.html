@@ -32,7 +32,27 @@
             <div class="form-field"><label for="register-name">FULL NAME</label><input id="register-name" name="full_name" type="text" placeholder="e.g. Amina Wanjiru" autocomplete="name" required></div>
             <div class="form-field"><label for="register-email">EMAIL ADDRESS</label><input id="register-email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required></div>
             <div class="auth-panel"><label class="login-field-label" for="register-phone">PHONE NUMBER</label><div class="phone-entry"><label class="sr-only" for="register-country-code">Country calling code</label><select id="register-country-code" data-country-code-select aria-label="Country calling code"></select><input id="register-phone" name="phone_number" type="tel" placeholder="7XX XXX XXX" autocomplete="tel-national" required></div></div>
-            <div class="form-field"><label for="register-password">PASSWORD</label><input id="register-password" name="password" type="password" placeholder="Create a password" autocomplete="new-password" required></div>
+            <div class="form-field">
+              <label for="register-password">PASSWORD</label>
+              <div class="admin-passcode-field" style="display:flex;align-items:center;gap:0.5rem;">
+                <input id="register-password" name="password" type="password" placeholder="Create a strong password" autocomplete="new-password" minlength="9" required style="flex:1;">
+                <button type="button" data-toggle-password="#register-password" aria-label="Show password" style="padding:0.45rem 0.75rem;border:1px solid #d4d7dd;border-radius:8px;background:#f8f9fb;font-size:0.8rem;font-weight:600;cursor:pointer;">Show</button>
+              </div>
+              <ul id="password-rules-list" aria-live="polite" style="list-style:none;padding:0.5rem 0 0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:0.25rem 0.75rem;font-size:0.78rem;color:#6b7280;">
+                <li data-rule="length">○ More than 8 chars (9+)</li>
+                <li data-rule="letter">○ At least 1 letter</li>
+                <li data-rule="digit">○ At least 1 number (0-9)</li>
+                <li data-rule="symbol">○ At least 1 symbol (!@#$)</li>
+              </ul>
+            </div>
+            <div class="form-field">
+              <label for="register-confirm-password">CONFIRM PASSWORD</label>
+              <div class="admin-passcode-field" style="display:flex;align-items:center;gap:0.5rem;">
+                <input id="register-confirm-password" name="confirm_password" type="password" placeholder="Repeat your password" autocomplete="new-password" minlength="9" required style="flex:1;">
+                <button type="button" data-toggle-password="#register-confirm-password" aria-label="Show confirm password" style="padding:0.45rem 0.75rem;border:1px solid #d4d7dd;border-radius:8px;background:#f8f9fb;font-size:0.8rem;font-weight:600;cursor:pointer;">Show</button>
+              </div>
+              <small id="confirm-password-hint" aria-live="polite" style="display:block;margin-top:0.35rem;font-size:0.78rem;color:#6b7280;">Re-enter the exact same password</small>
+            </div>
             <p class="login-status" id="register-status" aria-live="polite" role="alert"></p>
             <button class="login-submit" type="submit">Register <span>→</span></button>
             <p class="login-register-link">Already have an account? <a href="login.html">Login here</a></p>

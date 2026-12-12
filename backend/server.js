@@ -1929,7 +1929,28 @@ app.post('/api/login', async (req, res) => {
 // User Registration Route
 app.post('/api/register', async (req, res) => {
     try {
-        const { full_name, email, phone_number, password } = req.body;
+        const { full_name, email, phone_number, password, confirm_password } = req.body || {};
+
+        if (!String(full_name || '').trim() || !String(email || '').trim() || !String(phone_number || '').trim() || !String(password || '')) {
+            return res.status(400).json({ error: 'All fields are required to create an account.' });
+        }
+
+        const pwdStr = String(password);
+        const hasStrongPassword =
+            pwdStr.length > 8 &&
+            /[A-Za-z]/.test(pwdStr) &&
+            /\d/.test(pwdStr) &&
+            /[^A-Za-z0-9\s]/.test(pwdStr);
+
+        if (!hasStrongPassword) {
+            return res.status(400).json({
+                error: 'Password must be more than 8 characters and include letters, numbers, and symbols.'
+            });
+        }
+
+        if (typeof confirm_password === 'string' && pwdStr !== confirm_password) {
+            return res.status(400).json({ error: 'Passwords do not match.' });
+        }
 
         // Prevent duplicate accounts
         const [existing] = await pool.query(
