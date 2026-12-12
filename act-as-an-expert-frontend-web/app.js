@@ -2075,7 +2075,8 @@ async function deleteEvent(eventId) {
     approvals: { title: 'Pending Event Approvals', eyebrow: 'MODERATION QUEUE' },
     reconciliation: { title: 'M-Pesa Reconciliation', eyebrow: 'PAYMENT OPERATIONS' },
     inquiries: { title: 'Support Inquiries', eyebrow: 'CUSTOMER CARE' },
-    feedback: { title: 'User Feedback & Ratings', eyebrow: 'EXPERIENCE MONITOR' }
+    feedback: { title: 'User Feedback & Ratings', eyebrow: 'EXPERIENCE MONITOR' },
+    security: { title: 'Security & Operational Reliability', eyebrow: 'SYSTEM PROTECTION' }
   };
   let activeAdminView = 'overview';
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -2106,7 +2107,76 @@ async function deleteEvent(eventId) {
     if (activeAdminView === 'reconciliation') loadOrders();
     if (activeAdminView === 'inquiries') loadSupportMessages();
     if (activeAdminView === 'feedback') loadAdminFeedback();
+    if (activeAdminView === 'security') loadSecuritySuite();
   }
+
+  async function loadSecuritySuite() {
+    const auditBody = document.querySelector('#admin-audit-logs-body');
+    const dbStatusEl = document.querySelector('#sec-db-status');
+    const dbLatencyEl = document.querySelector('#sec-db-latency');
+    const uptimeEl = document.querySelector('#sec-uptime');
+    const intCaptionEl = document.querySelector('#sec-integrations-caption');
+    try {
+      const [statusData, logs] = await Promise.all([
+        getJson(`${API_BASE_URL}/api/admin/system-status`),
+        getJson(`${API_BASE_URL}/api/admin/audit-logs`)
+      ]);
+      if (dbStatusEl) dbStatusEl.textContent = statusData?.database?.connected ? 'Connected' : 'Degraded';
+      if (dbLatencyEl) dbLatencyEl.textContent = `Ping: ${statusData?.database?.latencyMs ?? '—'} ms · ${statusData?.counts?.Orders ?? 0} orders`;
+      if (uptimeEl) {
+        const secs = Number(statusData?.uptimeSeconds || 0);
+        const hrs = Math.floor(secs / 3600);
+        const mins = Math.floor((secs % 3600) / 60);
+        uptimeEl.textContent = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m ${secs % 60}s`;
+      }
+      if (intCaptionEl && statusData?.integrations) {
+        const active = Object.entries(statusData.integrations).filter(([, v]) => v).map(([k]) => k);
+        intCaptionEl.textContent = `Active: ${active.join(', ') || 'core'}`;
+      }
+      if (auditBody) {
+        if (!Array.isArray(logs) || !logs.length) {
+          auditBody.innerHTML = '<tr><td class="admin-table-message" colspan="6">No audit events recorded yet.</td></tr>';
+        } else {
+          auditBody.innerHTML = logs.map((row) => `<tr>
+            <td>${dateLabel(row.created_at)}</td>
+            <td><strong>${esc(row.action_type)}</strong></td>
+            <td>${esc(row.target_label || '—')}</td>
+            <td>${esc(row.details || '—')}</td>
+            <td><code>${esc(row.ip_address || '—')}</code></td>
+            <td><span class="admin-status-badge">${esc(row.status || 'success')}</span></td>
+          </tr>`).join('');
+        }
+      }
+    } catch (error) {
+      setFeedback('#security-panel-feedback', error.message || 'Unable to load security diagnostics.', 'error');
+    }
+  }
+
+  document.querySelector('#refresh-audit-logs-btn')?.addEventListener('click', () => loadSecuritySuite());
+  document.querySelector('#download-db-backup-btn')?.addEventListener('click', async () => {
+    const btn = document.querySelector('#download-db-backup-btn');
+    if (btn) btn.disabled = true;
+    setFeedback('#security-panel-feedback', 'Preparing full TiDB JSON backup…');
+    try {
+      const response = await window.adminFetch(`${API_BASE_URL}/api/admin/backup/export`);
+      if (!response.ok) throw new Error(`Backup failed (${response.status})`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `twende-events-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setFeedback('#security-panel-feedback', 'Full TiDB backup downloaded.', 'success');
+      loadSecuritySuite();
+    } catch (error) {
+      setFeedback('#security-panel-feedback', error.message || 'Backup export failed.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
   function activateAdminView(name, updateUrl = true) {
     activeAdminView = Object.hasOwn(viewLabels, name) ? name : 'overview';
     tabPanels.forEach((panel) => { panel.hidden = panel.dataset.adminPanel !== activeAdminView; });

@@ -64,7 +64,26 @@ app.use(express.json()); // Allows us to parse JSON data from the frontend
 
 // Lightweight endpoints for Render health checks and uptime monitors.
 app.get('/', (req, res) => res.json({ status: 'ok' }));
-app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+app.get('/api/health', async (req, res) => {
+    const started = Date.now();
+    try {
+        await pool.query('SELECT 1');
+        res.status(200).json({
+            status: 'ok',
+            database: 'connected',
+            dbLatencyMs: Date.now() - started,
+            uptimeSeconds: Math.floor(process.uptime()),
+            timestamp: new Date().toISOString()
+        });
+    } catch (error) {
+        res.status(503).json({
+            status: 'degraded',
+            database: 'unreachable',
+            error: error.message,
+            timestamp: new Date().toISOString()
+        });
+    }
+});
 // Database Connection Pool
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
@@ -291,6 +310,15 @@ async function ensurePaymentSchema() {
                 is_scanned TINYINT(1) NOT NULL DEFAULT 0,
                 scanned_at DATETIME NULL,
                 status VARCHAR(32) NOT NULL DEFAULT 'valid',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS Admin_Audit_Logs (
+                log_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                action_type VARCHAR(64) NOT NULL,
+                target_label VARCHAR(255) NULL,
+                details TEXT NULL,
+                ip_address VARCHAR(64) NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'success',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )`,
             `CREATE TABLE IF NOT EXISTS Deleted_Users (
@@ -559,16 +587,170 @@ function requireAdminAccess(req, res, next) {
     return next();
 }
 
-app.post('/api/admin/verify-passcode', (req, res) => {
+const adminLoginAttempts = new Map();
+const MAX_ADMIN_ATTEMPTS = 5;
+const ADMIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+function getClientIp(req) {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    return forwarded || req.socket?.remoteAddress || 'unknown';
+}
+
+async function logAdminAudit(req, actionType, targetLabel, details = '', status = 'success') {
+    try {
+        await pool.query(
+            `INSERT INTO Admin_Audit_Logs (action_type, target_label, details, ip_address, status)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+                String(actionType || 'ADMIN_ACTION').slice(0, 64),
+                targetLabel ? String(targetLabel).slice(0, 255) : null,
+                details ? String(details).slice(0, 2000) : null,
+                getClientIp(req).slice(0, 64),
+                String(status || 'success').slice(0, 32)
+            ]
+        );
+    } catch (err) {
+        console.error('Audit log insert skipped:', err.message);
+    }
+}
+
+app.post('/api/admin/verify-passcode', async (req, res) => {
+    const ip = getClientIp(req);
+    const now = Date.now();
+    const record = adminLoginAttempts.get(ip) || { count: 0, lockedUntil: 0 };
+
+    if (record.lockedUntil > now) {
+        const minsLeft = Math.ceil((record.lockedUntil - now) / 60000);
+        return res.status(429).json({
+            success: false,
+            message: `Too many failed attempts. Admin login locked for ${minsLeft} minute(s).`
+        });
+    }
+
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (password !== getAdminPasscode()) {
-        return res.status(401).json({ success: false, message: 'Incorrect admin password' });
+        record.count += 1;
+        if (record.count >= MAX_ADMIN_ATTEMPTS) {
+            record.lockedUntil = now + ADMIN_LOCKOUT_MS;
+            record.count = 0;
+            adminLoginAttempts.set(ip, record);
+            await logAdminAudit(req, 'ADMIN_LOGIN_LOCKOUT', 'Admin Portal', '5 failed passcode attempts triggered 15-min lockout', 'blocked');
+            return res.status(429).json({
+                success: false,
+                message: 'Too many failed attempts. Admin login locked for 15 minutes.'
+            });
+        }
+        adminLoginAttempts.set(ip, record);
+        const remaining = MAX_ADMIN_ATTEMPTS - record.count;
+        await logAdminAudit(req, 'ADMIN_LOGIN_FAILED', 'Admin Portal', `Invalid passcode attempt (${remaining} tries left)`, 'warning');
+        return res.status(401).json({
+            success: false,
+            message: `Incorrect admin password (${remaining} attempt${remaining === 1 ? '' : 's'} remaining)`
+        });
     }
+
+    adminLoginAttempts.delete(ip);
+    await logAdminAudit(req, 'ADMIN_LOGIN_SUCCESS', 'Admin Portal', 'Admin dashboard unlocked', 'success');
     return res.status(200).json({ success: true, adminToken: createAdminToken() });
 });
 
 // All admin API routes require a verified passcode token (x-admin-token or Bearer).
 app.use('/api/admin', requireAdminAccess);
+
+app.get('/api/admin/audit-logs', async (req, res) => {
+    try {
+        const [logs] = await pool.query(
+            `SELECT log_id, action_type, target_label, details, ip_address, status, created_at
+             FROM Admin_Audit_Logs
+             ORDER BY log_id DESC
+             LIMIT 100`
+        );
+        res.status(200).json(logs);
+    } catch (error) {
+        console.error('Error loading audit logs:', error);
+        res.status(500).json({ error: 'Failed to load audit logs' });
+    }
+});
+
+app.get('/api/admin/system-status', async (req, res) => {
+    const started = Date.now();
+    try {
+        await pool.query('SELECT 1');
+        const dbLatencyMs = Date.now() - started;
+        const countTables = ['Users', 'Deleted_Users', 'Events', 'Orders', 'Tickets', 'Admin_Audit_Logs'];
+        const counts = {};
+        for (const tbl of countTables) {
+            try {
+                const [[row]] = await pool.query(`SELECT COUNT(*) AS c FROM \`${tbl}\``);
+                counts[tbl] = Number(row?.c || 0);
+            } catch (_) {
+                counts[tbl] = 0;
+            }
+        }
+        res.status(200).json({
+            status: 'healthy',
+            database: { provider: 'TiDB Cloud', connected: true, latencyMs: dbLatencyMs },
+            uptimeSeconds: Math.floor(process.uptime()),
+            integrations: {
+                payhero: Boolean(process.env.PAYHERO_AUTH_TOKEN && process.env.PAYHERO_CHANNEL_ID),
+                cloudinary: Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY),
+                smtp: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER),
+                customAdminPasscode: Boolean(process.env.ADMIN_PASSCODE)
+            },
+            counts,
+            checkedAt: new Date().toISOString()
+        });
+    } catch (error) {
+        res.status(500).json({ error: 'System diagnostics failed: ' + error.message });
+    }
+});
+
+app.get('/api/admin/backup/export', async (req, res) => {
+    const backupTables = [
+        'Users',
+        'Deleted_Users',
+        'Events',
+        'Ticket_Tiers',
+        'Orders',
+        'Tickets',
+        'Purchased_Tickets',
+        'Saved_Events',
+        'Contact_Messages',
+        'Platform_Feedback',
+        'Admin_Audit_Logs'
+    ];
+    try {
+        const snapshot = {
+            platform: 'Twende Events',
+            exportedAt: new Date().toISOString(),
+            tables: {}
+        };
+        for (const table of backupTables) {
+            try {
+                const [rows] = await pool.query(`SELECT * FROM \`${table}\``);
+                snapshot.tables[table] = rows.map((row) => {
+                    if (table === 'Users' && 'password_hash' in row) {
+                        const copy = { ...row };
+                        delete copy.password_hash;
+                        return copy;
+                    }
+                    return row;
+                });
+            } catch (_) {
+                snapshot.tables[table] = [];
+            }
+        }
+        await logAdminAudit(req, 'DATABASE_BACKUP_EXPORT', 'Full TiDB Snapshot', `Exported ${backupTables.length} tables`, 'success');
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="twende-events-backup-${stamp}.json"`);
+        res.status(200).send(JSON.stringify(snapshot, null, 2));
+    } catch (error) {
+        console.error('Backup export error:', error);
+        res.status(500).json({ error: 'Failed to export database backup' });
+    }
+});
+
 
 app.post('/api/contact', async (req, res) => {
     const fullName = String(req.body?.full_name ?? req.body?.name ?? '').trim();
@@ -2418,6 +2600,10 @@ app.delete('/api/admin/users/:id', async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
 
+        if (result.affectedRows > 0) {
+            const label = existingRows[0] ? `#${existingRows[0].user_id} (${existingRows[0].email || existingRows[0].full_name})` : `#${userId}`;
+            await logAdminAudit(req, 'USER_DELETED', label, 'User account permanently deleted by admin', 'warning');
+        }
         res.status(200).json({ message: 'User deleted successfully' });
     } catch (error) {
         console.error('Error deleting user:', error);

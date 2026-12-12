@@ -29,6 +29,7 @@
         <a class="admin-nav-link" data-admin-view-link="inquiries" href="dashboard.html?view=inquiries"><span aria-hidden="true">✉</span> Support Inquiries <span class="admin-nav-count" id="support-unread-count">0</span></a>
         <a class="admin-nav-link" data-admin-view-link="feedback" href="dashboard.html?view=feedback"><span aria-hidden="true">★</span> User Feedback <span class="admin-nav-count" id="feedback-total-count" hidden>0</span></a>
         <a class="admin-nav-link" href="admin-users.html"><span aria-hidden="true">♙</span> Users</a>
+        <a class="admin-nav-link" data-admin-view-link="security" href="dashboard.html?view=security"><span aria-hidden="true">🛡</span> Security &amp; Audit</a>
         <a class="admin-nav-link" href="scanner.html"><span aria-hidden="true">▦</span> Gate Scanner</a>
         <a class="admin-nav-link admin-nav-create" href="create-event.html"><span aria-hidden="true">＋</span> Create Event</a>
       </nav>
@@ -221,6 +222,70 @@
         </section>
       </section>
 
+      <section class="admin-tab-panel" data-admin-panel="security" role="tabpanel" hidden>
+        <div class="analytics-kpi-grid" aria-label="System health and security diagnostics" style="margin-bottom: 1.5rem;">
+          <article class="analytics-kpi-card">
+            <span class="analytics-kpi-icon">●</span>
+            <div>
+              <p>TiDB Cloud Status</p>
+              <strong id="sec-db-status">Checking…</strong>
+              <small id="sec-db-latency">Measuring ping latency</small>
+            </div>
+          </article>
+          <article class="analytics-kpi-card">
+            <span class="analytics-kpi-icon">⏱</span>
+            <div>
+              <p>Backend Uptime</p>
+              <strong id="sec-uptime">—</strong>
+              <small id="sec-integrations-caption">Verifying PayHero &amp; Cloudinary</small>
+            </div>
+          </article>
+          <article class="analytics-kpi-card">
+            <span class="analytics-kpi-icon">🛡</span>
+            <div>
+              <p>Brute-Force Shield</p>
+              <strong>Active (5 Tries)</strong>
+              <small>15-min IP lockout on failed logins</small>
+            </div>
+          </article>
+          <article class="analytics-kpi-card">
+            <span class="analytics-kpi-icon">💾</span>
+            <div>
+              <p>Database Snapshot</p>
+              <strong>11 Tables Ready</strong>
+              <small><button type="button" id="download-db-backup-btn" class="admin-unlock-button" style="padding: 0.35rem 0.75rem; font-size: 0.8rem; margin-top: 0.35rem;">Download JSON Backup</button></small>
+            </div>
+          </article>
+        </div>
+
+        <section class="admin-events-panel" aria-label="Admin activity audit log">
+          <div class="admin-section-heading admin-events-heading">
+            <div>
+              <p class="admin-eyebrow">SECURITY TRAIL</p>
+              <h2>Admin Activity Audit Log</h2>
+            </div>
+            <button type="button" id="refresh-audit-logs-btn" class="admin-lock-button">Refresh Log</button>
+          </div>
+          <p id="security-panel-feedback" class="admin-tab-feedback" role="status" aria-live="polite"></p>
+          <div class="admin-table-wrap">
+            <table class="admin-events-table">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Details</th>
+                  <th scope="col">IP Address</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody id="admin-audit-logs-body">
+                <tr><td class="admin-table-message" colspan="6">Loading security audit log…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
     </main>
   </div>
   <div id="review-modal" class="review-modal" aria-hidden="true" hidden>
