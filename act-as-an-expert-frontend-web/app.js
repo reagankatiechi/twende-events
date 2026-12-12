@@ -2602,9 +2602,29 @@ async function resetUserPassword(button) {
 
   const loadRegisteredUsers = async () => {
     try {
-      const response = await window.adminFetch(API_BASE_URL + '/api/admin/users');
+      const [response, statsResponse] = await Promise.all([
+        window.adminFetch(API_BASE_URL + '/api/admin/users'),
+        window.adminFetch(API_BASE_URL + '/api/admin/users/stats').catch(() => null)
+      ]);
       if (!response.ok) throw new Error(`Users request failed (${response.status})`);
       const users = await response.json();
+      const registeredEl = document.querySelector('#users-registered-count');
+      const deletedEl = document.querySelector('#users-deleted-count');
+      const historyEl = document.querySelector('#users-total-history-caption');
+      const activeCount = Array.isArray(users) ? users.length : 0;
+      if (registeredEl) registeredEl.textContent = activeCount.toLocaleString();
+      if (statsResponse && statsResponse.ok) {
+        const stats = await statsResponse.json().catch(() => ({}));
+        const deletedCount = Number(stats.deletedCount || 0);
+        if (registeredEl && typeof stats.registeredCount === 'number') {
+          registeredEl.textContent = stats.registeredCount.toLocaleString();
+        }
+        if (deletedEl) deletedEl.textContent = deletedCount.toLocaleString();
+        if (historyEl) {
+          const totalEver = (typeof stats.registeredCount === 'number' ? stats.registeredCount : activeCount) + deletedCount;
+          historyEl.textContent = `${totalEver.toLocaleString()} total accounts ever created`;
+        }
+      }
 
       if (!Array.isArray(users) || users.length === 0) {
         usersTableBody.innerHTML = '<tr><td class="admin-table-message" colspan="7">No registered users found.</td></tr>';

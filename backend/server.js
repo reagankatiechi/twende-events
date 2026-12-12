@@ -293,6 +293,16 @@ async function ensurePaymentSchema() {
                 status VARCHAR(32) NOT NULL DEFAULT 'valid',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )`,
+            `CREATE TABLE IF NOT EXISTS Deleted_Users (
+                deletion_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NULL,
+                full_name VARCHAR(255) NULL,
+                email VARCHAR(255) NULL,
+                phone_number VARCHAR(50) NULL,
+                role VARCHAR(50) NULL,
+                deleted_by VARCHAR(64) NOT NULL DEFAULT 'admin',
+                deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
             `CREATE TABLE IF NOT EXISTS Purchased_Tickets (
                 ticket_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 order_id BIGINT NULL,
@@ -2298,6 +2308,9 @@ app.get('/api/admin/users', async (req, res) => {
              ORDER BY user_id DESC`
         );
         
+        const [[delRow]] = await pool.query('SELECT COUNT(*) AS deleted_count FROM Deleted_Users');
+        res.set('X-Registered-Count', String(users.length));
+        res.set('X-Deleted-Count', String(Number(delRow?.deleted_count || 0)));
         res.status(200).json(users);
     } catch (error) {
         console.error('Error fetching users:', error);
@@ -2362,14 +2375,44 @@ app.post('/api/admin/users/:id/reset-password', async (req, res) => {
     }
 });
 // Delete a user by ID
+app.get('/api/admin/users/stats', async (req, res) => {
+    try {
+        const [[regRow]] = await pool.query('SELECT COUNT(*) AS registered_count FROM Users');
+        const [[delRow]] = await pool.query('SELECT COUNT(*) AS deleted_count FROM Deleted_Users');
+        const registeredCount = Number(regRow?.registered_count || 0);
+        const deletedCount = Number(delRow?.deleted_count || 0);
+        res.status(200).json({
+            registeredCount,
+            deletedCount,
+            totalEverCreated: registeredCount + deletedCount
+        });
+    } catch (error) {
+        console.error('Error fetching user stats:', error);
+        res.status(500).json({ error: 'Failed to load user statistics' });
+    }
+});
+
 app.delete('/api/admin/users/:id', async (req, res) => {
     try {
         const userId = req.params.id;
+        const [existingRows] = await pool.query(
+            'SELECT user_id, full_name, email, phone_number, role FROM Users WHERE user_id = ? LIMIT 1',
+            [userId]
+        );
         
         const [result] = await pool.query(
             `DELETE FROM Users WHERE user_id = ?`,
             [userId]
         );
+
+        if (result.affectedRows > 0 && existingRows.length > 0) {
+            const u = existingRows[0];
+            await pool.query(
+                `INSERT INTO Deleted_Users (user_id, full_name, email, phone_number, role, deleted_by)
+                 VALUES (?, ?, ?, ?, ?, 'admin')`,
+                [u.user_id, u.full_name, u.email, u.phone_number, u.role]
+            );
+        }
 
         if (result.affectedRows === 0) {
             return res.status(404).json({ error: 'User not found' });
